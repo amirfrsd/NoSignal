@@ -2,3 +2,15 @@
 .env
 .env.*
 !.env.example
+node_modules/
+data/
+*.p8
+*.p12
+*.pem
+*.db
+*.db-*
+master.key
+.build/
+DerivedData/
+xcuserdata/
+.swiftpm/
