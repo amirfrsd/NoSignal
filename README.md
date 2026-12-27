@@ -152,3 +152,7 @@ npm test      # runs against a fake Apple server, no account needed
 ```
 
 The server is in `server/src`, the panel in `server/public`, and the SDK in `sdk/ios`.
+
+## License
+
+[MIT](LICENSE)

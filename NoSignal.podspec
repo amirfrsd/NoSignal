@@ -1,6 +1,7 @@
 Pod::Spec.new do |s|
   s.name = 'NoSignal'
   s.version = '0.1.0'
+  s.license = { type: 'MIT', file: 'LICENSE' }
   s.summary = 'Push notifications from your own NoSignal server.'
   s.homepage = 'https://github.com/amirfrsd/NoSignal'
   s.author = 'Amir Farsad'
