@@ -43,7 +43,7 @@ export function parseSchedule(value: string | undefined): number | undefined {
   return at;
 }
 
-export function publicApi(router: Router, { db, vault, sender }: { db: Db; vault: Vault; sender: Sender }) {
+export function publicApi(router: Router, { db, vault, sender, receiptUrl }: { db: Db; vault: Vault; sender: Sender; receiptUrl: string }) {
   // Generous, because many phones can share one address on a mobile network.
   const sdkLimit = new RateLimiter(300, 60_000);
   const failedKeys = new RateLimiter(30, 60_000);
@@ -120,11 +120,27 @@ export function publicApi(router: Router, { db, vault, sender }: { db: Db; vault
     const { deliveryId } = validate<{ deliveryId: string }>(await req.json(), { deliveryId: { type: 'string', required: true, pattern: UUID } });
     db.tx(() => {
       const delivery = db.get(
-        `SELECT d.notification_id FROM deliveries d JOIN notifications n ON n.id = d.notification_id
+        `SELECT d.notification_id, d.delivered_at FROM deliveries d JOIN notifications n ON n.id = d.notification_id
          WHERE d.id = ? AND n.app_id = ? AND d.opened_at IS NULL`, deliveryId.toLowerCase(), app.id);
       if (!delivery) return; // Already counted, or cleaned up since.
-      db.run('UPDATE deliveries SET opened_at = ? WHERE id = ?', Date.now(), deliveryId.toLowerCase());
-      db.run('UPDATE notifications SET opened = opened + 1 WHERE id = ?', delivery.notification_id);
+      const now = Date.now();
+      // Opening proves it arrived, even in an app without the extension.
+      db.run('UPDATE deliveries SET opened_at = ?, delivered_at = coalesce(delivered_at, ?) WHERE id = ?', now, now, deliveryId.toLowerCase());
+      db.run('UPDATE notifications SET opened = opened + 1, delivered = delivered + ? WHERE id = ?', delivery.delivered_at ? 0 : 1, delivery.notification_id);
+    });
+    return { ok: true };
+  });
+
+  // Called by the notification extension, which has no app key. The delivery ID is random and
+  // only Apple and that phone ever get it, so knowing it is the proof.
+  router.on('POST', '/v1/received', async (req) => {
+    limited(sdkLimit, rateLimitKey(req.ip));
+    const { deliveryId } = validate<{ deliveryId: string }>(await req.json(), { deliveryId: { type: 'string', required: true, pattern: UUID } });
+    db.tx(() => {
+      const id = deliveryId.toLowerCase();
+      if (db.run('UPDATE deliveries SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL', Date.now(), id)) {
+        db.run('UPDATE notifications SET delivered = delivered + 1 WHERE id = (SELECT notification_id FROM deliveries WHERE id = ?)', id);
+      }
     });
     return { ok: true };
   });
@@ -143,7 +159,7 @@ export function publicApi(router: Router, { db, vault, sender }: { db: Db; vault
       throw badRequest('The Idempotency-Key header must be 1 to 200 characters.');
     }
     const { id, duplicate } = sender.create({
-      appId: app.id, source: 'api', message: parseMessage(input.message), audience: parseAudience(input.audience),
+      appId: app.id, source: 'api', message: parseMessage(input.message, receiptUrl), audience: parseAudience(input.audience),
       scheduledAt: parseSchedule(input.scheduledAt), idempotencyKey,
     });
     return { id, duplicate };

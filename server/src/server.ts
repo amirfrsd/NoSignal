@@ -54,10 +54,11 @@ export function createApp(config: Config, options: { apnsCa?: string } = {}) {
   const vault = Vault.open(config.dataDir, config.masterKey);
   const auth = new Auth(db, vault, config);
   const apns = new ApnsClient(config.apns, options.apnsCa);
-  const sender = new Sender(db, vault, apns, config.retentionDays);
+  const receiptUrl = `${config.publicUrl.origin}/v1/received`;
+  const sender = new Sender(db, vault, apns, { retentionDays: config.retentionDays, receiptUrl });
   const router = new Router();
-  publicApi(router, { db, vault, sender });
-  adminApi(router, { db, vault, auth, sender, apns, config });
+  publicApi(router, { db, vault, sender, receiptUrl });
+  adminApi(router, { db, vault, auth, sender, apns, config, receiptUrl });
   const assets = loadAssets();
   const headers = { ...SECURITY_HEADERS };
   if (config.publicUrl.protocol === 'https:') headers['strict-transport-security'] = 'max-age=31536000';

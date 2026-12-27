@@ -123,6 +123,11 @@ const MIGRATIONS = [
   CREATE INDEX deliveries_notification ON deliveries (notification_id, state);
   CREATE INDEX deliveries_device ON deliveries (device_id);
   `,
+  `
+  ALTER TABLE deliveries ADD COLUMN delivered_at INTEGER;
+  ALTER TABLE notifications ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX notifications_when ON notifications (app_id, scheduled_at);
+  `,
 ];
 
 export class Db {

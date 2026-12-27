@@ -18,7 +18,7 @@ export function notificationView(n: Row) {
   return {
     id: n.id, source: n.source, status: n.status, message: JSON.parse(n.message), audience: JSON.parse(n.audience),
     scheduledAt: n.scheduled_at, createdAt: n.created_at, finishedAt: n.finished_at,
-    total: n.total, sent: n.sent, failed: n.failed, opened: n.opened,
+    total: n.total, sent: n.sent, failed: n.failed, delivered: n.delivered, opened: n.opened,
   };
 }
 

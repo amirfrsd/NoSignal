@@ -1,0 +1,34 @@
+services:
+  nosignal:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?Write your domain in a file called .env, like this - DOMAIN=push.example.com}
+      TRUST_PROXY: "1"
+      RETENTION_DAYS: ${RETENTION_DAYS:-90}
+    volumes:
+      - data:/data
+    # No published port: only Caddy can reach it.
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Gets and renews the HTTPS certificate.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [nosignal]
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+
+volumes:
+  data:
+  caddy:

@@ -1,0 +1,19 @@
+# For trying NoSignal on your own computer, at http://localhost:8080.
+# The installer selects this file when you leave the domain empty.
+services:
+  nosignal:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: http://localhost:8080
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - data:/data
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

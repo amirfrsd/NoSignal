@@ -42,14 +42,16 @@ export class Sender {
   #inFlight = 0;
   #timer?: NodeJS.Timeout;
   #retentionDays: number;
+  #receiptUrl: string;
   #lastCleanup = 0;
   #stopped = true;
 
-  constructor(db: Db, vault: Vault, apns: ApnsClient, retentionDays: number) {
+  constructor(db: Db, vault: Vault, apns: ApnsClient, options: { retentionDays: number; receiptUrl: string }) {
     this.#db = db;
     this.#vault = vault;
     this.#apns = apns;
-    this.#retentionDays = retentionDays;
+    this.#retentionDays = options.retentionDays;
+    this.#receiptUrl = options.receiptUrl;
   }
 
   start() {
@@ -173,7 +175,7 @@ export class Sender {
     const response = await this.#apns.send(target.credential, d.environment, {
       token: d.token,
       headers: buildHeaders(message, target.bundleId, d.id, d.scheduled_at),
-      body: buildPayload(message, d.id),
+      body: buildPayload(message, d.id, this.#receiptUrl),
     });
     this.#record(d, response, startedAt);
   }

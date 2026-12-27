@@ -46,7 +46,8 @@ const VISIBLE_FIELDS = ['title', 'subtitle', 'body', 'image', 'sound', 'badge', 
 export const MAX_PAYLOAD_BYTES = 4096;
 const SAMPLE_ID = '00000000-0000-0000-0000-000000000000';
 
-export function parseMessage(input: unknown): Message {
+/** `receiptUrl` counts towards the size limit, because it is part of what gets sent. */
+export function parseMessage(input: unknown, receiptUrl: string): Message {
   const message = validate<Message>(input, SHAPE, 'message');
   // Empty text fields mean "not set", which is what a form sends.
   for (const [key, value] of Object.entries(message)) if (value === '') delete (message as any)[key];
@@ -74,7 +75,7 @@ export function parseMessage(input: unknown): Message {
   if (message.collapseId && Buffer.byteLength(message.collapseId) > 64) throw badRequest('The collapse ID can be at most 64 bytes.');
   if (isBackground(message) && message.priority === 10) throw badRequest('Apple does not allow priority 10 for silent notifications.');
 
-  const bytes = Buffer.byteLength(buildPayload(message, SAMPLE_ID));
+  const bytes = Buffer.byteLength(buildPayload(message, SAMPLE_ID, receiptUrl));
   if (bytes > MAX_PAYLOAD_BYTES) throw badRequest(`This notification is ${bytes} bytes. Apple's limit is ${MAX_PAYLOAD_BYTES}.`, 'payload_too_large');
   return message;
 }
@@ -85,22 +86,25 @@ function isBackground(message: Message): boolean {
   return !!aps?.['content-available'] && !('alert' in aps || 'sound' in aps || 'badge' in aps);
 }
 
-export function buildPayload(message: Message, deliveryId: string): string {
-  const nosignal = { id: deliveryId, ...(message.image ? { image: message.image } : {}) };
+/** `receiptUrl` is where the SDK's notification extension reports that the phone received this. */
+export function buildPayload(message: Message, deliveryId: string, receiptUrl: string): string {
+  if (message.silent) return JSON.stringify({ ...message.data, aps: { 'content-available': 1 }, nosignal: { id: deliveryId } });
+  const nosignal = { id: deliveryId, receipt: receiptUrl, ...(message.image ? { image: message.image } : {}) };
   if (message.payload) return JSON.stringify({ ...message.payload, nosignal });
-  if (message.silent) return JSON.stringify({ ...message.data, aps: { 'content-available': 1 }, nosignal });
   const alert = { title: message.title, subtitle: message.subtitle, body: message.body };
+  const hasAlert = Object.values(alert).some(Boolean);
   return JSON.stringify({
     ...message.data,
     aps: {
-      alert: Object.values(alert).some(Boolean) ? alert : undefined,
+      alert: hasAlert ? alert : undefined,
       sound: message.sound,
       badge: message.badge,
       'thread-id': message.threadId,
       category: message.category,
       'interruption-level': message.interruptionLevel,
       'relevance-score': message.relevanceScore,
-      'mutable-content': message.image ? 1 : undefined,
+      // Lets the extension run, to add the image and report the delivery.
+      'mutable-content': hasAlert ? 1 : undefined,
     },
     nosignal,
   });

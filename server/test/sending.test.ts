@@ -4,8 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 import { hmacHex } from '../src/crypto.ts';
-import { buildHeaders, buildPayload, parseMessage } from '../src/message.ts';
+import { buildHeaders, buildPayload as build, parseMessage as parse } from '../src/message.ts';
+import { appStats } from '../src/stats.ts';
 import { BUNDLE, certificate, device, fakeApple, installation, p12, readJwt, startPanel, tokenFor, until } from './helpers.ts';
+
+const RECEIPT = 'https://push.example.com/v1/received';
+const parseMessage = (input: unknown) => parse(input, RECEIPT);
+const buildPayload = (message: ReturnType<typeof parse>, id: string) => build(message, id, RECEIPT);
 
 describe('messages', () => {
   test('builds the payload Apple expects', () => {
@@ -13,7 +18,7 @@ describe('messages', () => {
     assert.deepEqual(JSON.parse(buildPayload(message, 'id-1')), {
       orderId: 7,
       aps: { alert: { title: 'Hi', body: 'There' }, badge: 0, 'interruption-level': 'time-sensitive', 'mutable-content': 1 },
-      nosignal: { id: 'id-1', image: 'https://x.y/z.png' },
+      nosignal: { id: 'id-1', receipt: RECEIPT, image: 'https://x.y/z.png' },
     });
   });
   test('silent notifications use the background type and priority 5', () => {
@@ -25,7 +30,7 @@ describe('messages', () => {
   });
   test('a custom payload is sent exactly as written, plus our tracking ID', () => {
     const payload = { aps: { alert: 'x', 'something-new': [1] }, a: { b: null } };
-    assert.deepEqual(JSON.parse(buildPayload(parseMessage({ payload }), 'i')), { ...payload, nosignal: { id: 'i' } });
+    assert.deepEqual(JSON.parse(buildPayload(parseMessage({ payload }), 'i')), { ...payload, nosignal: { id: 'i', receipt: RECEIPT } });
   });
   test('refuses what Apple would refuse', () => {
     for (const [input, pattern] of [
@@ -101,6 +106,42 @@ describe('sending', () => {
     await sdk('POST', '/v1/opens', { deliveryId });
     await sdk('POST', '/v1/opens', { deliveryId });
     assert.equal((await api('GET', `/v1/notifications/${id}`)).body.opened, 1);
+  });
+
+  test('counts each delivery once, and an open counts as delivered', async () => {
+    const id = await send({ userIds: ['ann'] });
+    await finished(id);
+    const [first, second] = apple.pushes.map((p) => p.payload.nosignal);
+    assert.equal(first.receipt, 'http://localhost:8080/v1/received');
+    const received = (deliveryId: string) => panel.call('POST', '/v1/received', { deliveryId });
+    const counts = async () => { const n = (await api('GET', `/v1/notifications/${id}`)).body; return [n.delivered, n.opened]; };
+    assert.equal((await received(first.id)).status, 200);
+    await received(first.id);
+    assert.deepEqual(await counts(), [1, 0]);
+    await sdk('POST', '/v1/opens', { deliveryId: first.id });
+    assert.deepEqual(await counts(), [1, 1]);
+    await sdk('POST', '/v1/opens', { deliveryId: second.id });
+    await received(second.id);
+    assert.deepEqual(await counts(), [2, 2]);
+    assert.equal((await received(installation(99))).status, 200, 'unknown IDs reveal nothing');
+    assert.equal((await received('x')).status, 400);
+  });
+
+  test('statistics: days follow the time zone, and periods are compared', async () => {
+    const other = await panel.makeApp();
+    const now = Date.parse('2026-06-10T01:00:00Z');
+    const insert = (id: string, at: string, sent: number, status = 'done') => panel.app.db.run(
+      `INSERT INTO notifications (id, app_id, source, message, audience, status, scheduled_at, created_at, sent, delivered, opened) VALUES (?, ?, 'api', '{}', '{}', ?, ?, 0, ?, 2, 1)`,
+      id, other.id, status, Date.parse(at), sent);
+    insert('s1', '2026-06-09T23:30:00Z', 5);
+    insert('s2', '2026-06-01T12:00:00Z', 7);
+    insert('s3', '2026-06-10T00:30:00Z', 100, 'cancelled');
+    const utc = appStats(panel.app.db, other.id, 7, 0, now);
+    assert.deepEqual([utc.days.length, utc.days[0].date, utc.days[6].date], [7, '2026-06-04', '2026-06-10']);
+    assert.deepEqual([utc.days[5].sent, utc.days[6].sent, utc.total.sent, utc.previous.sent], [5, 0, 5, 7]);
+    assert.equal(appStats(panel.app.db, other.id, 7, 120, now).days[6].sent, 5, 'already the 10th two hours east');
+    assert.equal((await panel.call('GET', `/api/apps/${app.id}/stats?days=30&offset=210`)).body.devices.permission[0].name, 'granted');
+    assert.equal((await panel.call('GET', `/api/apps/${app.id}/stats?days=9`)).status, 400);
   });
 
   test('dead tokens are switched off until the app checks in again', async () => {

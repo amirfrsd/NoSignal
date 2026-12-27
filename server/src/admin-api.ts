@@ -12,6 +12,7 @@ import { buildPayload, MAX_PAYLOAD_BYTES, parseMessage } from './message.ts';
 import { parseSchedule } from './public-api.ts';
 import { deleteUser, deviceView, listDevices, listUsers, notificationView, PAGE_SIZE } from './queries.ts';
 import type { Sender } from './sender.ts';
+import { appStats } from './stats.ts';
 import { validate, type Field, type Shape } from './validate.ts';
 
 const EMAIL: Field = { type: 'string', required: true, max: 254, pattern: /^\s*[^\s@]+@[^\s@]+\s*$/, hint: 'Enter a valid email address.' };
@@ -19,8 +20,8 @@ const PASSWORD: Field = { type: 'string', required: true, max: 200 };
 const NEW_PASSWORD: Field = { ...PASSWORD, min: MIN_PASSWORD };
 const NAME: Field = { type: 'string', required: true, max: 80 };
 
-export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Auth; sender: Sender; apns: ApnsClient; config: Config }) {
-  const { db, vault, auth, sender, apns, config } = deps;
+export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Auth; sender: Sender; apns: ApnsClient; config: Config; receiptUrl: string }) {
+  const { db, vault, auth, sender, apns, config, receiptUrl } = deps;
   const body = async <T>(req: Request, shape: Shape) => validate<T>(await req.json(), shape);
 
   // ---- Signing in ----
@@ -222,7 +223,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     const device = db.get('SELECT * FROM devices WHERE id = ? AND app_id = ?', req.params.deviceId, app.id);
     if (!device) throw notFound('Device');
     const recent = db.all(
-      `SELECT d.id, d.state, d.reason, d.opened_at AS openedAt, n.id AS notificationId, n.scheduled_at AS at, n.message
+      `SELECT d.id, d.state, d.reason, d.delivered_at AS deliveredAt, d.opened_at AS openedAt, n.id AS notificationId, n.scheduled_at AS at, n.message
        FROM deliveries d JOIN notifications n ON n.id = d.notification_id WHERE d.device_id = ? ORDER BY n.scheduled_at DESC LIMIT 20`, device.id);
     return { ...deviceView(device), recent: recent.map((r) => ({ ...r, message: JSON.parse(r.message) })) };
   });
@@ -234,11 +235,22 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
   onApp('GET', '/tags', (_req, app) => db.all(
     `SELECT t.key, t.value, count(*) AS devices FROM devices, json_each(devices.tags) t WHERE app_id = ? GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 200`, app.id));
 
+  // ---- Statistics ----
+
+  onApp('GET', '/stats', (req, app) => {
+    const number = (name: string) => Number(req.query.get(name) ?? 0);
+    const days = number('days');
+    const offset = number('offset');
+    if (![7, 30, 90].includes(days)) throw badRequest('"days" must be 7, 30 or 90.');
+    if (!Number.isInteger(offset) || Math.abs(offset) > 14 * 60) throw badRequest('"offset" must be the time zone offset in minutes.');
+    return appStats(db, app.id, days, offset);
+  });
+
   // ---- Notifications ----
 
   onApp('POST', '/audience', async (req, app) => ({ devices: countAudience(db, app.id, parseAudience(await req.json())) }));
   onApp('POST', '/preview', async (req) => {
-    const payload = buildPayload(parseMessage(await req.json()), '00000000-0000-0000-0000-000000000000');
+    const payload = buildPayload(parseMessage(await req.json(), receiptUrl), '00000000-0000-0000-0000-000000000000', receiptUrl);
     return { payload: JSON.parse(payload), bytes: Buffer.byteLength(payload), limit: MAX_PAYLOAD_BYTES };
   });
   onApp('GET', '/notifications', (req, app) => ({
@@ -251,7 +263,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
       message: { type: 'object', required: true }, audience: { type: 'object', required: true }, scheduledAt: { type: 'string' },
     });
     const { id } = sender.create({
-      appId: app.id, source: 'panel', message: parseMessage(input.message), audience: parseAudience(input.audience), scheduledAt: parseSchedule(input.scheduledAt),
+      appId: app.id, source: 'panel', message: parseMessage(input.message, receiptUrl), audience: parseAudience(input.audience), scheduledAt: parseSchedule(input.scheduledAt),
     });
     auth.log(req, 'Notification created', app.name);
     return { id };
