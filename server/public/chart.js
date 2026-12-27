@@ -1,6 +1,6 @@
 import { html, useEffect, useRef, useState } from '/ui.js';
 
-const LEFT = 46, RIGHT = 12, TOP = 10, BOTTOM = 26, HEIGHT = 220;
+const LEFT = 46, RIGHT = 12, TOP = 10, BOTTOM = 26, HEIGHT = 260;
 const compact = (n) => (n < 10_000 ? n.toLocaleString() : n.toLocaleString(undefined, { notation: 'compact' }));
 const dayText = (date, options = { day: 'numeric', month: 'short' }) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, options);
 
@@ -11,6 +11,30 @@ function scale(max) {
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].find((m) => m * power >= rough) * power;
   return { top: Math.ceil(max / step) * step, step };
+}
+
+/** A smooth line through every point that never swings past them, so nothing dips below zero. */
+function curve(points) {
+  const slope = (a, b) => (b[1] - a[1]) / (b[0] - a[0]);
+  const tangent = points.map((p, i) => {
+    if (i === 0 || i === points.length - 1) return 0;
+    const before = slope(points[i - 1], p);
+    const after = slope(p, points[i + 1]);
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  });
+  return points.map(([px, py], i) => {
+    if (!i) return `M${px} ${py}`;
+    const [ox, oy] = points[i - 1];
+    const third = (px - ox) / 3;
+    return `C${ox + third} ${oy + tangent[i - 1] * third} ${px - third} ${py - tangent[i] * third} ${px} ${py}`;
+  }).join('');
+}
+
+/** The shape of a trend beside a number. The chart below it has the details. */
+export function Spark({ values, color = 's1' }) {
+  const top = Math.max(1, ...values);
+  const points = values.map((v, i) => [2 + (i * 84) / Math.max(1, values.length - 1), 34 - (v / top) * 30]);
+  return html`<svg class=${`spark ${color}`} width="88" height="36" aria-hidden="true"><path class="line" d=${curve(points)} /></svg>`;
 }
 
 function useWidth(ref) {
@@ -62,8 +86,10 @@ export function DayChart({ label, days, series, kind = 'line' }) {
           const r = Math.min(4, h, bar / 2);
           return value > 0 && html`<path key=${d.date} class=${`fill ${series[0].color} ${at === i ? 'lit' : ''}`}
             d=${`M${x(i) - bar / 2} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} />`;
-        }) : series.map((s) => html`<g key=${s.key} class=${s.color}>
-          <path class="line" d=${days.map((d, i) => `${i ? 'L' : 'M'}${x(i)} ${y(d[s.key])}`).join('')} />
+        }) : series.map((s, n) => html`<g key=${s.key} class=${s.color}>
+          ${n === 0 && html`<defs><linearGradient id=${`wash-${s.key}`} class="wash" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-opacity="0.16" /><stop offset="1" stop-opacity="0" /></linearGradient></defs>
+          <path fill=${`url(#wash-${s.key})`} d=${`${curve(days.map((d, i) => [x(i), y(d[s.key])]))}L${x(days.length - 1)} ${y(0)}L${x(0)} ${y(0)}Z`} />`}
+          <path class="line" d=${curve(days.map((d, i) => [x(i), y(d[s.key])]))} />
           ${day && html`<circle class="dot" cx=${x(at)} cy=${y(day[s.key])} r="4" />`}
         </g>`)}
       </svg>`}

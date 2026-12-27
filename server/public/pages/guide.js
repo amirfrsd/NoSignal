@@ -1,4 +1,4 @@
-import { Code, html, Page, useEffect } from '/ui.js';
+import { Code, html, Note, Page, useEffect } from '/ui.js';
 
 const REPO = 'https://github.com/amirfrsd/NoSignal';
 const VERSION = '0.1.0';
@@ -141,10 +141,10 @@ export function Guide({ app, link, status, query }) {
   const Part = ({ id, children }) => html`<section id=${id}><h2>${PARTS.find((p) => p[0] === id)[1]}</h2>${children}</section>`;
 
   return html`<${Page} title="Setup guide"><div class="guide">
-    <nav class="toc" aria-label="On this page">${PARTS.map(([id, title]) => html`<button class="link" key=${id} onClick=${() => jump(id)}>${title}</button>`)}</nav>
+    <nav class="toc" aria-label="On this page">${PARTS.map(([id, title]) => html`<button key=${id} onClick=${() => jump(id)}>${title}</button>`)}</nav>
     <div>
     <p>The code below already contains the address and public key of ${app.name}. You need a paid Apple Developer account.</p>
-    ${local && html`<p class="note warn">This panel runs on ${url}, which a phone cannot reach. <button class="link" onClick=${() => jump('online')}>Put it online</button> before you ship the app.</p>`}
+    ${local && html`<${Note} tone="warn">This panel runs on ${url}, which a phone cannot reach. <button class="link" onClick=${() => jump('online')}>Put it online</button> before you ship the app.<//><br />`}
 
     ${Part({ id: 'apple', children: html`
       <p>Apple only accepts notifications from servers it can recognise. A <code>.p8</code> key is the easy way: it never expires and works for all your apps.</p>
@@ -224,12 +224,12 @@ export function Guide({ app, link, status, query }) {
         <li>When a user signs in, have your backend sign their ID and send the result to the app:</li>
       </ol><${Code}>${HASH}<//>
       <ol start="3"><li>Pass it along in the app:</li></ol><${Code}>${'NoSignal.identify(userID: user.id, userHash: user.pushHash)'}<//>
-      <ol start="4"><li>Once everyone has that version of your app, tick <strong>Require identity verification</strong>. Devices without a valid signature are refused from then on.</li></ol>` })}
+      <ol start="4"><li>Once everyone has that version of your app, switch on <strong>Require identity verification</strong>. Devices without a valid signature are refused from then on.</li></ol>` })}
 
     ${Part({ id: 'online', children: html`
       <p>You need a server with Docker and a domain name that points to it. Ports 80 and 443 must be open.</p>
       <${Code}>${`git clone ${REPO}.git\ncd NoSignal\necho "DOMAIN=push.example.com" > .env\ndocker compose up -d\ndocker compose logs nosignal`}<//>
-      <p>The last command shows the setup code for the admin account. The HTTPS certificate is requested and renewed automatically. Backups and updates are covered in the <a href=${REPO} target="_blank" rel="noreferrer">README</a>.</p>` })}
+      <p>The last command shows the setup code for the owner account. The HTTPS certificate is requested and renewed automatically. Backups and updates are covered in the <a href=${REPO} target="_blank" rel="noreferrer">README</a>.</p>` })}
 
     ${Part({ id: 'trouble', children: html`
       <h3>The device doesn't appear</h3>

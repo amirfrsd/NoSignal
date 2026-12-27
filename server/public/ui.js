@@ -1,6 +1,7 @@
 import { html, useCallback, useEffect, useRef, useState } from '/vendor/preact.js';
+import { Icon } from '/icons.js';
 
-export { html, useEffect, useRef, useState };
+export { html, Icon, useEffect, useRef, useState };
 
 // ---- Talking to the server ----
 
@@ -97,12 +98,12 @@ export function Toasts() {
     window.addEventListener('toast', show);
     return () => { window.removeEventListener('toast', show); clearTimeout(timer); };
   }, []);
-  return html`<div role="status">${message && html`<div class="toast">${message}</div>`}</div>`;
+  return html`<div role="status">${message && html`<div class="toast"><${Icon} name="circle-check" />${message}</div>`}</div>`;
 }
 
 // ---- Page parts ----
 
-export function Page({ title, back, actions, children }) {
+export function Page({ title, about, lead, back, actions, children }) {
   const heading = useRef();
   useEffect(() => {
     document.title = `${title} · NoSignal`;
@@ -110,41 +111,63 @@ export function Page({ title, back, actions, children }) {
   // Moves screen readers and the keyboard to the new page after navigating.
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return html`
-    ${back && html`<a class="back" href=${back.href}>← ${back.label}</a>`}
-    <div class="head"><h1 tabindex="-1" ref=${heading}>${title}</h1>${actions && html`<div class="row">${actions}</div>`}</div>
+    ${back && html`<a class="back" href=${back.href}><${Icon} name="arrow-left" size=${14} />${back.label}</a>`}
+    <div class="head">
+      <div class="title">${lead}<div><h1 tabindex="-1" ref=${heading}>${title}</h1>${about && html`<p>${about}</p>`}</div></div>
+      ${actions && html`<div class="row">${actions}</div>`}
+    </div>
     ${children}`;
 }
 
-export function Panel({ title, about, danger, children }) {
-  return html`<section class=${danger ? 'panel danger' : 'panel'}>
+/** `split` puts the title beside the content, for settings. */
+export function Panel({ title, about, danger, split, children }) {
+  return html`<section class=${`panel ${split ? 'split' : ''} ${danger ? 'danger' : ''}`}>
     ${title && html`<header><h2>${title}</h2>${about && html`<p>${about}</p>`}</header>`}
-    ${children}
+    <div>${children}</div>
   </section>`;
 }
 
-export const ErrorNote = ({ error }) => (error ? html`<div class="note bad" role="alert">${error.message}</div>` : null);
+const NOTE_ICONS = { bad: 'circle-x', warn: 'triangle-alert', good: 'circle-check' };
+export const Note = ({ tone, role, children }) => html`<div class=${`note ${tone ?? ''}`} role=${role}><${Icon} name=${NOTE_ICONS[tone] ?? 'info'} /><div>${children}</div></div>`;
+export const ErrorNote = ({ error }) => (error ? html`<${Note} tone="bad" role="alert">${error.message}<//>` : null);
 
-/** Shows loading or an error until `load` has data, then the children. */
+/** Shows placeholders or an error until `load` has data, then the children. */
 export function Loaded({ load, children }) {
   if (load.data !== undefined) return html`<${ErrorNote} error=${load.error} />${children(load.data)}`;
   if (load.error) return html`<div class="stack"><${ErrorNote} error=${load.error} /><div><button onClick=${load.reload}>Try again</button></div></div>`;
-  return html`<p class="loading" role="status">Loading…</p>`;
+  return html`<div class="bones" role="status" aria-label="Loading"><span></span><span></span></div>`;
 }
 
-export const Empty = ({ title, children, actions }) =>
-  html`<div class="panel empty"><h2>${title}</h2><p>${children}</p>${actions && html`<div class="row">${actions}</div>`}</div>`;
+export const Empty = ({ icon = 'bell', title, children, actions }) =>
+  html`<div class="panel empty"><div class="badge"><${Icon} name=${icon} size=${24} /></div><h2>${title}</h2><p>${children}</p>${actions && html`<div class="row">${actions}</div>`}</div>`;
 
 export const Field = ({ label, hint, children }) =>
   html`<label class="field"><span>${label}</span>${children}${hint && html`<small>${hint}</small>`}</label>`;
 
+/** One choice out of a few, as a segmented control. Options are [value, text, icon]. */
 export const Options = ({ label, name, value, onChange, options }) => html`<fieldset>
   <legend>${label}</legend>
-  <div class="options">${options.map(([key, text]) => html`<label class="check" key=${key}>
-    <input type="radio" name=${name} checked=${value === key} onChange=${() => onChange(key)} />${text}
+  <div class="segments">${options.map(([key, text, icon]) => html`<label key=${key}>
+    <input type="radio" name=${name} checked=${value === key} onChange=${() => onChange(key)} />${icon && html`<${Icon} name=${icon} size=${15} />`}${text}
   </label>`)}</div>
 </fieldset>`;
 
-export function Copy({ text, small = true }) {
+/** A coloured tile with the first letter. The same text always gets the same colour. */
+export function Avatar({ text, kind = '' }) {
+  let sum = 0;
+  for (const c of text) sum = (sum * 31 + c.codePointAt(0)) % 9973;
+  return html`<span class=${`avatar hue${sum % 6} ${kind}`} aria-hidden="true">${([...text.trim()][0] ?? '?').toUpperCase()}</span>`;
+}
+
+const LEVELS = ['view', 'send', 'manage', 'owner'];
+/** Hides what the server would refuse anyway. */
+export const can = (app, level) => LEVELS.indexOf(app.access) >= LEVELS.indexOf(level);
+
+/** A number with its label, and optionally a small trend line and a note. */
+export const Stat = ({ icon, label, value, note, children }) => html`<div class="stat">
+  <div class="label">${icon && html`<${Icon} name=${icon} size=${15} />`}${label}</div><strong>${value}</strong>${note && html`<div class="small">${note}</div>`}${children}</div>`;
+
+export function Copy({ text }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -155,7 +178,7 @@ export function Copy({ text, small = true }) {
       toast('Copying was blocked by the browser. Select the text instead.');
     }
   }
-  return html`<button type="button" class=${small ? 'small' : ''} onClick=${copy}>${copied ? 'Copied' : 'Copy'}</button>`;
+  return html`<button type="button" class="small" onClick=${copy}><${Icon} name=${copied ? 'check' : 'copy'} size=${13} />${copied ? 'Copied' : 'Copy'}</button>`;
 }
 
 export const Secret = ({ value }) => html`<div class="secret"><code>${value}</code><${Copy} text=${value} /></div>`;
@@ -217,7 +240,19 @@ export function ago(ms) {
 }
 export const Ago = ({ at }) => html`<time datetime=${new Date(at).toISOString()} title=${dateTime(at)}>${ago(at)}</time>`;
 
-export const Status = ({ tone = '', children }) => html`<span class=${`status ${tone}`}>${children}</span>`;
+export const Status = ({ tone = '', children }) => html`<span class=${`pill ${tone}`}>${children}</span>`;
+
+// Apple only gives apps an internal model number. Newer ones than these are shown as they are.
+const IPHONES = {
+  '10,3': 'X', '10,6': 'X', '11,2': 'XS', '11,4': 'XS Max', '11,6': 'XS Max', '11,8': 'XR', '12,1': '11', '12,3': '11 Pro', '12,5': '11 Pro Max', '12,8': 'SE (2nd gen)',
+  '13,1': '12 mini', '13,2': '12', '13,3': '12 Pro', '13,4': '12 Pro Max', '14,4': '13 mini', '14,5': '13', '14,2': '13 Pro', '14,3': '13 Pro Max', '14,6': 'SE (3rd gen)',
+  '14,7': '14', '14,8': '14 Plus', '15,2': '14 Pro', '15,3': '14 Pro Max', '15,4': '15', '15,5': '15 Plus', '16,1': '15 Pro', '16,2': '15 Pro Max',
+  '17,1': '16 Pro', '17,2': '16 Pro Max', '17,3': '16', '17,4': '16 Plus', '17,5': '16e', '18,1': '17 Pro', '18,2': '17 Pro Max', '18,3': '17', '18,4': 'Air',
+};
+export function deviceName(model) {
+  if (!model) return 'Unknown device';
+  return model.replace(/^iPhone(\d+,\d+)/, (all, id) => (IPHONES[id] ? `iPhone ${IPHONES[id]}` : all));
+}
 
 export function messageTitle(message) {
   if (message.silent) return 'Silent notification';

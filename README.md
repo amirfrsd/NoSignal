@@ -2,7 +2,7 @@
 
 Push notifications for your iOS apps, sent from your own server. You get a web panel, an HTTP API and a Swift SDK. Devices, users and history stay in one SQLite file on your machine, and the only outside service involved is Apple's.
 
-![Stats page](docs/screenshots/stats.png)
+![Overview of an app](docs/screenshots/overview.png)
 
 Android isn't supported yet. The database and API have room for it, but nothing sends to Firebase today.
 
@@ -88,16 +88,26 @@ The audience can be everyone, a list of users or devices, or everyone with certa
 
 ## About the numbers
 
+![Stats page in dark mode](docs/screenshots/stats-dark.png)
+
 *Sent* means Apple accepted the notification. Apple won't tell you whether it reached the phone, so NoSignal has the phone report back. That only works if you add the notification extension to your app, which is one line of code plus a target in Xcode. Without it, *delivered* only counts notifications somebody opened.
 
 Phones that are off or offline don't report until they're back, and silent notifications never do.
+
+## Sharing the panel
+
+Under Team you can invite people and pick, for each app, whether they can view, send or manage it. View covers stats, history, users and devices. Manage adds settings and keys. Adding or deleting apps and inviting people stays with you.
+
+An invitation is a link that works once and expires after 7 days. NoSignal doesn't send email, so you pass the link on yourself.
+
+![Team page](docs/screenshots/team.png)
 
 ## Security
 
 - Each app has two keys. The public one ships inside your app and can only register devices. The secret one can send, so keep it on your backend.
 - Anyone can pull the public key out of an app and claim to be another user. If your notifications contain anything private, turn on identity verification in Settings, which makes your backend sign each user ID.
 - Apple keys and certificates are encrypted before they're stored. The encryption key is in `master.key`, in the same volume as the database, so treat backups as secrets.
-- The server won't start on a public address without HTTPS. Creating the admin account takes a code from the server's log.
+- The server won't start on a public address without HTTPS. Creating the owner account takes a code from the server's log.
 - Turn on two-factor sign-in under Account.
 
 ## Looking after it
@@ -122,7 +132,7 @@ docker compose run --rm -T nosignal tar xz -C /data < nosignal-backup.tar.gz
 docker compose start nosignal
 ```
 
-Lost your password or your authenticator:
+Lost your own password or authenticator (for anyone else, use New link on the Team page):
 
 ```sh
 docker compose exec nosignal node src/reset-password.ts

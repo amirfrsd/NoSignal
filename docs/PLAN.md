@@ -75,9 +75,9 @@ Inside the panel, step by step: creating the `.p8` key, creating a `.p12`, Xcode
 
 ### Security
 
-- First-run admin account needs a one-time code from the server log, so a stranger cannot claim a new panel.
+- The owner account needs a one-time code from the server log, so a stranger cannot claim a new panel.
 - Hashed passwords, login rate limiting, protected sessions.
-- One admin account to begin with.
+- One owner account. The owner can invite people with a one-time link and give them view, send or manage access to each app.
 
 ## Build order
 
@@ -98,5 +98,4 @@ A real notification needs an Apple Developer account and a `.p8` or `.p12`. You 
 
 - Android sending (Firebase). The database, API and panel are laid out so it can be added without redoing them.
 - Live Activities, VoIP and widget notifications.
-- Several admin accounts with roles.
 - Live charts of a notification while it is being sent.

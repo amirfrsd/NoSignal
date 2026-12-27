@@ -1,5 +1,5 @@
 import {
-  api, audienceText, Confirm, count, dateTime, ErrorNote, Field, html, Loaded, number, Options, Page, Panel, toast, useEffect, useLoad, useSettled, useState,
+  api, audienceText, Avatar, Confirm, count, dateTime, ErrorNote, Field, html, Icon, Loaded, Note, number, Options, Page, Panel, toast, useEffect, useLoad, useSettled, useState,
 } from '/ui.js';
 
 const BLANK = {
@@ -148,10 +148,10 @@ function Compose({ app, base, link, initial }) {
   return html`<${Page} title="Send a notification">
     <form class="compose" onSubmit=${review}>
       <div class="stack">
-        ${!ready && html`<div class="note warn">This app has no Apple key yet, so sending will fail. <a href=${link('settings')}>Add one in Settings</a>.</div>`}
+        ${!ready && html`<${Note} tone="warn">This app has no Apple key yet, so sending will fail. <a href=${link('settings')}>Add one in Settings</a>.<//>`}
         <${Panel} title="Audience"><div class="stack">
           <${Options} label="Send to" name="audience" value=${form.audience} onChange=${(v) => put('audience', v)}
-            options=${[['all', 'Everyone'], ['userIds', 'Specific users'], ['tags', 'Users with tags'], ['deviceIds', 'Specific devices']]} />
+            options=${[['all', 'Everyone', 'bell'], ['userIds', 'Specific users', 'users'], ['tags', 'Users with tags', 'tag'], ['deviceIds', 'Specific devices', 'smartphone']]} />
           ${form.audience === 'userIds' && html`<${Field} label="User IDs" hint="One per line, or separated by commas."><textarea rows="3" ...${bind('userIds')}></textarea><//>`}
           ${form.audience === 'deviceIds' && html`<${Field} label="Device IDs" hint="One per line. You find the ID on the device's page."><textarea class="code" rows="2" ...${bind('deviceIds')}></textarea><//>`}
           ${form.audience === 'tags' && html`<${Field} label="Tags" hint="One per line. A device must have all of them."><textarea class="code" rows="3" placeholder="plan = pro" ...${bind('tags')}></textarea><//>
@@ -159,7 +159,6 @@ function Compose({ app, base, link, initial }) {
               <button type="button" class="small" key=${`${t.key}=${t.value}`} onClick=${() => put('tags', `${form.tags.trim()}\n${t.key} = ${t.value}`.trim())}>${t.key} = ${t.value} (${number(t.devices)})</button>`)}</div>`}`}
           <${Field} label="Environment" hint="Sandbox is for builds run from Xcode. TestFlight and the App Store use Production.">
             <select value=${form.environment} onChange=${(e) => put('environment', e.target.value)}><option value="">Both</option><option value="sandbox">Sandbox only</option><option value="production">Production only</option></select><//>
-          <p class="muted" role="status">${audienceError ?? (reach === null ? (audience ? 'Counting…' : 'No one chosen yet.') : `Reaches ${count(reach, 'device')}.`)}</p>
         </div><//>
 
         <${Panel} title="Content"><div class="stack">
@@ -191,20 +190,17 @@ function Compose({ app, base, link, initial }) {
         </div><//>
 
         <${Panel} title="When"><div class="stack">
-          <${Options} label="Send" name="when" value=${form.when} onChange=${(v) => put('when', v)} options=${[['now', 'Now'], ['later', 'Later']]} />
+          <${Options} label="Send" name="when" value=${form.when} onChange=${(v) => put('when', v)} options=${[['now', 'Now', 'send'], ['later', 'Later', 'calendar-clock']]} />
           ${form.when === 'later' && html`<${Field} label="Date and time" hint=${`In your time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`}><input type="datetime-local" ...${bind('at')} /><//>`}
         </div><//>
         <${ErrorNote} error=${problem} />
-        <div><button class="primary">${form.when === 'later' ? 'Schedule' : 'Send'}…</button></div>
+        <div class="sendbar"><span role="status">${audienceError ?? (reach === null ? (audience ? 'Counting…' : 'No one chosen yet') : `Reaches ${count(reach, 'device')}`)}</span>
+          <button class="primary">${form.when === 'later' ? 'Schedule' : 'Send'}…</button></div>
       </div>
 
       <aside class="stack" aria-label="Preview">
-        <h2>Preview</h2>
-        ${form.type === 'normal' && html`<div class="phone"><div class="bubble">
-          <b>${form.title || (isEmpty ? 'Title' : '')}</b>${form.subtitle && html`<b>${form.subtitle}</b>`}${form.body || (isEmpty ? 'Message' : '')}
-          ${/^https:\/\/\S+$/.test(form.image) && html`<img src=${form.image} alt="" referrerpolicy="no-referrer" />`}
-        </div></div>`}
-        ${messageError ? html`<div class="note bad">${messageError}</div>` : html`<${ErrorNote} error=${preview.error} />`}
+        <${Phone} app=${app} form=${form} isEmpty=${isEmpty} message=${message} />
+        ${messageError ? html`<${Note} tone="bad">${messageError}<//>` : html`<${ErrorNote} error=${preview.error} />`}
         ${preview.data && !messageError && html`<details open=${form.type !== 'normal'}><summary>Payload, ${number(preview.data.bytes)} of ${number(preview.data.limit)} bytes</summary><pre tabindex="0">${JSON.stringify(preview.data.payload, null, 2)}</pre></details>`}
       </aside>
     </form>
@@ -212,7 +208,27 @@ function Compose({ app, base, link, initial }) {
       action=${confirming.request.scheduledAt ? 'Schedule' : `Send to ${count(confirming.devices, 'device')}`} onClose=${() => setConfirming(null)} onConfirm=${send}>
       <dl><dt>To</dt><dd>${audienceText(confirming.request.audience)}, ${count(confirming.devices, 'device')}</dd>
         ${confirming.request.scheduledAt && html`<dt>At</dt><dd>${dateTime(Date.parse(confirming.request.scheduledAt))}. The audience is worked out at that moment.</dd>`}</dl>
-      ${confirming.devices === 0 && html`<p class="note warn">Nobody matches this audience right now.</p>`}
+      ${confirming.devices === 0 && html`<br /><${Note} tone="warn">Nobody matches this audience right now.<//>`}
     <//>`}
   <//>`;
+}
+
+/** What the lock screen will roughly look like. */
+function Phone({ app, form, isEmpty, message }) {
+  const now = new Date();
+  const alert = message?.payload?.aps?.alert;
+  const shown = form.type === 'silent' ? null
+    : form.type === 'normal' ? { title: form.title || (isEmpty ? 'Title' : ''), subtitle: form.subtitle, body: form.body || (isEmpty ? 'Your message' : ''), image: form.image }
+    : alert && (typeof alert === 'string' ? { body: alert } : alert);
+  const text = (value) => (typeof value === 'string' ? value : '');
+  return html`<div class="phone">
+    <div class="island"></div>
+    <div class="date">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+    <div class="clock">${now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }).replace(/\s?[AP]M$/i, '')}</div>
+    ${shown ? html`<div class="bubble"><${Avatar} text=${app.name} /><div>
+      <div class="top"><b>${text(shown.title) || app.name}</b><span>now</span></div>
+      ${text(shown.subtitle) && html`<div><b>${shown.subtitle}</b></div>`}${text(shown.body)}
+      ${/^https:\/\/\S+$/.test(shown.image) && html`<img src=${shown.image} alt="" referrerpolicy="no-referrer" />`}
+    </div></div>` : html`<p class="quiet">Nothing is shown on the phone.</p>`}
+  </div>`;
 }

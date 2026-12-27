@@ -6,8 +6,9 @@ import type { Config, Environment } from './config.ts';
 import { parseP12, parseP8, type CredentialScope } from './credentials.ts';
 import { randomToken, sha256, type Vault } from './crypto.ts';
 import type { Db, Row } from './db.ts';
-import { badRequest, notFound } from './errors.ts';
+import { badRequest, HttpError, notFound } from './errors.ts';
 import type { Request, Router } from './http.ts';
+import { type Access, accessTo, LEVELS, membersApi } from './members.ts';
 import { buildPayload, MAX_PAYLOAD_BYTES, parseMessage } from './message.ts';
 import { parseSchedule } from './public-api.ts';
 import { deleteUser, deviceView, listDevices, listUsers, notificationView, PAGE_SIZE } from './queries.ts';
@@ -30,7 +31,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     const admin = auth.current(req);
     return {
       needsSetup: auth.needsSetup(),
-      admin: admin && { email: admin.email, twoFactor: !!admin.totp_secret },
+      admin: admin && { email: admin.email, twoFactor: !!admin.totp_secret, isOwner: admin.role === 'owner' },
       publicUrl: config.publicUrl.origin,
     };
   });
@@ -42,21 +43,31 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     await auth.login(req, await body(req, { email: EMAIL, password: PASSWORD, code: { type: 'string', max: 10 } }));
     return { ok: true };
   });
+  router.on('POST', '/api/join', async (req) => {
+    await auth.join(req, await body(req, { token: { type: 'string', required: true, max: 100 }, password: NEW_PASSWORD }));
+    return { ok: true };
+  });
   router.on('POST', '/api/logout', (req) => {
     auth.logout(req);
     return { ok: true };
   });
 
-  /** Every route below this line needs a signed-in admin. */
+  /** Every route below this line needs a signed-in person. */
   const on = (method: string, path: string, handler: (req: Request, admin: Row) => unknown) =>
     router.on(method, path, (req) => handler(req, auth.require(req)));
-  /** ...and this one also loads the app from the address. */
-  const onApp = (method: string, path: string, handler: (req: Request, app: Row) => unknown) =>
-    on(method, `/api/apps/:appId${path}`, (req) => {
+  const onOwner = (method: string, path: string, handler: (req: Request, admin: Row) => unknown) =>
+    router.on(method, path, (req) => handler(req, auth.requireOwner(req)));
+  /** Loads the app from the address, and checks that the person may do this with it. */
+  const onApp = (access: Access, method: string, path: string, handler: (req: Request, app: Row) => unknown) =>
+    on(method, `/api/apps/:appId${path}`, (req, admin) => {
       const app = db.get('SELECT * FROM apps WHERE id = ?', req.params.appId);
-      if (!app) throw notFound('App');
-      return handler(req, app);
+      const has = app && accessTo(db, admin, app.id);
+      // The same answer for a missing app and a hidden one, so nobody can probe for apps.
+      if (!app || !has) throw notFound('App');
+      if (LEVELS.indexOf(has) < LEVELS.indexOf(access)) throw new HttpError(403, 'not_allowed', 'Your account is not allowed to do that in this app.');
+      return handler(req, { ...app, access: has });
     });
+  membersApi({ db, auth, onOwner, body, email: EMAIL, publicUrl: config.publicUrl });
 
   // ---- Account ----
 
@@ -76,14 +87,16 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     await auth.disableTotp(req, admin, (await body<{ password: string }>(req, { password: PASSWORD })).password);
     return { ok: true };
   });
-  on('GET', '/api/account/activity', () => db.all('SELECT id, at, action, detail, ip FROM activity ORDER BY id DESC LIMIT 100'));
+  on('GET', '/api/account/activity', (_req, admin) => (admin.role === 'owner'
+    ? db.all('SELECT id, at, action, detail, ip, who FROM activity ORDER BY id DESC LIMIT 100')
+    : db.all('SELECT id, at, action, detail, ip, who FROM activity WHERE who = ? ORDER BY id DESC LIMIT 100', admin.email)));
 
   // ---- Apps ----
 
   const appView = (app: Row) => {
     const platform = db.get(`SELECT identifier FROM platforms WHERE app_id = ? AND platform = 'ios'`, app.id);
     return {
-      id: app.id, name: app.name, publicKey: app.public_key, secretKeyHint: app.secret_key_hint,
+      id: app.id, name: app.name, access: app.access, publicKey: app.public_key, secretKeyHint: app.secret_key_hint,
       hasIdentitySecret: !!app.identity_secret, requireIdentity: !!app.require_identity, createdAt: app.created_at,
       ios: {
         bundleId: platform?.identifier ?? null,
@@ -94,16 +107,17 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     };
   };
 
-  on('GET', '/api/apps', () => db.all('SELECT * FROM apps ORDER BY name COLLATE NOCASE').map(appView));
-  on('POST', '/api/apps', async (req) => {
+  on('GET', '/api/apps', (_req, admin) => db.all('SELECT * FROM apps ORDER BY name COLLATE NOCASE')
+    .map((app) => ({ ...app, access: accessTo(db, admin, app.id) })).filter((app) => app.access).map(appView));
+  onOwner('POST', '/api/apps', async (req) => {
     const { name } = await body<{ name: string }>(req, { name: NAME });
     const id = randomUUID();
     db.run('INSERT INTO apps (id, name, public_key, created_at) VALUES (?, ?, ?, ?)', id, name.trim(), randomToken('nsp_'), Date.now());
     auth.log(req, 'App created', name);
     return { id };
   });
-  onApp('GET', '', (_req, app) => appView(app));
-  onApp('PATCH', '', async (req, app) => {
+  onApp('view', 'GET', '', (_req, app) => appView(app));
+  onApp('manage', 'PATCH', '', async (req, app) => {
     const input = await body<{ name?: string; requireIdentity?: boolean }>(req, { name: { ...NAME, required: false, min: 1 }, requireIdentity: { type: 'boolean' } });
     if (input.name?.trim()) db.run('UPDATE apps SET name = ? WHERE id = ?', input.name.trim(), app.id);
     if (input.requireIdentity !== undefined) {
@@ -113,7 +127,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     }
     return { ok: true };
   });
-  onApp('DELETE', '', (req, app) => {
+  onApp('owner', 'DELETE', '', (req, app) => {
     for (const c of db.all('SELECT id FROM credentials WHERE app_id = ?', app.id)) apns.forget(c.id);
     db.run('DELETE FROM apps WHERE id = ?', app.id);
     auth.log(req, 'App deleted', app.name);
@@ -121,7 +135,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
   });
 
   // New keys are returned once. Only the public key can be read again later.
-  onApp('POST', '/keys/:kind', (req, app) => {
+  onApp('manage', 'POST', '/keys/:kind', (req, app) => {
     let key: string;
     if (req.params.kind === 'public') {
       key = randomToken('nsp_');
@@ -141,7 +155,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
 
   // ---- iOS settings ----
 
-  onApp('PUT', '/ios', async (req, app) => {
+  onApp('manage', 'PUT', '/ios', async (req, app) => {
     const { bundleId } = await body<{ bundleId: string }>(req, {
       bundleId: { type: 'string', required: true, max: 155, pattern: /^\s*[A-Za-z0-9.-]+\s*$/, hint: 'A bundle ID looks like com.company.app.' },
     });
@@ -151,7 +165,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     return { ok: true };
   });
 
-  onApp('POST', '/ios/credentials', async (req, app) => {
+  onApp('manage', 'POST', '/ios/credentials', async (req, app) => {
     const input = await body<Record<string, any>>(req, {
       kind: { type: 'string', required: true, oneOf: ['p8', 'p12'] },
       file: { type: 'string', required: true, max: 200_000 },
@@ -182,7 +196,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     return { id };
   });
 
-  onApp('DELETE', '/ios/credentials/:credentialId', (req, app) => {
+  onApp('manage', 'DELETE', '/ios/credentials/:credentialId', (req, app) => {
     if (!db.run('DELETE FROM credentials WHERE id = ? AND app_id = ?', req.params.credentialId, app.id)) throw notFound('Credential');
     apns.forget(req.params.credentialId);
     auth.log(req, 'Apple credential removed', app.name);
@@ -190,7 +204,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
   });
 
   /** Asks Apple about a made-up device: "bad device token" means the key itself was accepted. */
-  onApp('POST', '/ios/credentials/:credentialId/check', async (req, app) => {
+  onApp('manage', 'POST', '/ios/credentials/:credentialId/check', async (req, app) => {
     const row = db.get('SELECT * FROM credentials WHERE id = ? AND app_id = ?', req.params.credentialId, app.id);
     if (!row) throw notFound('Credential');
     const bundleId = db.get(`SELECT identifier FROM platforms WHERE app_id = ? AND platform = 'ios'`, app.id)?.identifier;
@@ -212,14 +226,14 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
   const page = (req: Request) => Math.min(Math.max(Number.parseInt(req.query.get('page') ?? '0', 10) || 0, 0), 100_000);
   const search = (req: Request) => (req.query.get('q') ?? '').trim().slice(0, 200);
 
-  onApp('GET', '/users', (req, app) => ({ pageSize: PAGE_SIZE, ...listUsers(db, app.id, search(req), page(req)) }));
-  onApp('DELETE', '/users/:userId', (req, app) => {
+  onApp('view', 'GET', '/users', (req, app) => ({ pageSize: PAGE_SIZE, ...listUsers(db, app.id, search(req), page(req)) }));
+  onApp('manage', 'DELETE', '/users/:userId', (req, app) => {
     const deletedDevices = deleteUser(db, app.id, req.params.userId);
     auth.log(req, 'User deleted', `${app.name}: ${req.params.userId}`);
     return { deletedDevices };
   });
-  onApp('GET', '/devices', (req, app) => ({ pageSize: PAGE_SIZE, ...listDevices(db, app.id, search(req), page(req), req.query.get('userId') ?? undefined) }));
-  onApp('GET', '/devices/:deviceId', (req, app) => {
+  onApp('view', 'GET', '/devices', (req, app) => ({ pageSize: PAGE_SIZE, ...listDevices(db, app.id, search(req), page(req), req.query.get('userId') ?? undefined) }));
+  onApp('view', 'GET', '/devices/:deviceId', (req, app) => {
     const device = db.get('SELECT * FROM devices WHERE id = ? AND app_id = ?', req.params.deviceId, app.id);
     if (!device) throw notFound('Device');
     const recent = db.all(
@@ -227,17 +241,17 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
        FROM deliveries d JOIN notifications n ON n.id = d.notification_id WHERE d.device_id = ? ORDER BY n.scheduled_at DESC LIMIT 20`, device.id);
     return { ...deviceView(device), recent: recent.map((r) => ({ ...r, message: JSON.parse(r.message) })) };
   });
-  onApp('DELETE', '/devices/:deviceId', (req, app) => {
+  onApp('manage', 'DELETE', '/devices/:deviceId', (req, app) => {
     if (!db.run('DELETE FROM devices WHERE id = ? AND app_id = ?', req.params.deviceId, app.id)) throw notFound('Device');
     auth.log(req, 'Device deleted', app.name);
     return { ok: true };
   });
-  onApp('GET', '/tags', (_req, app) => db.all(
+  onApp('view', 'GET', '/tags', (_req, app) => db.all(
     `SELECT t.key, t.value, count(*) AS devices FROM devices, json_each(devices.tags) t WHERE app_id = ? GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 200`, app.id));
 
   // ---- Statistics ----
 
-  onApp('GET', '/stats', (req, app) => {
+  onApp('view', 'GET', '/stats', (req, app) => {
     const number = (name: string) => Number(req.query.get(name) ?? 0);
     const days = number('days');
     const offset = number('offset');
@@ -248,17 +262,17 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
 
   // ---- Notifications ----
 
-  onApp('POST', '/audience', async (req, app) => ({ devices: countAudience(db, app.id, parseAudience(await req.json())) }));
-  onApp('POST', '/preview', async (req) => {
+  onApp('send', 'POST', '/audience', async (req, app) => ({ devices: countAudience(db, app.id, parseAudience(await req.json())) }));
+  onApp('send', 'POST', '/preview', async (req) => {
     const payload = buildPayload(parseMessage(await req.json(), receiptUrl), '00000000-0000-0000-0000-000000000000', receiptUrl);
     return { payload: JSON.parse(payload), bytes: Buffer.byteLength(payload), limit: MAX_PAYLOAD_BYTES };
   });
-  onApp('GET', '/notifications', (req, app) => ({
+  onApp('view', 'GET', '/notifications', (req, app) => ({
     pageSize: PAGE_SIZE,
     total: db.get('SELECT count(*) AS n FROM notifications WHERE app_id = ?', app.id)!.n,
     items: db.all('SELECT * FROM notifications WHERE app_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?', app.id, PAGE_SIZE, page(req) * PAGE_SIZE).map(notificationView),
   }));
-  onApp('POST', '/notifications', async (req, app) => {
+  onApp('send', 'POST', '/notifications', async (req, app) => {
     const input = await body<Record<string, any>>(req, {
       message: { type: 'object', required: true }, audience: { type: 'object', required: true }, scheduledAt: { type: 'string' },
     });
@@ -268,7 +282,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
     auth.log(req, 'Notification created', app.name);
     return { id };
   });
-  onApp('GET', '/notifications/:id', (req, app) => {
+  onApp('view', 'GET', '/notifications/:id', (req, app) => {
     const row = db.get('SELECT * FROM notifications WHERE id = ? AND app_id = ?', req.params.id, app.id);
     if (!row) throw notFound('Notification');
     return {
@@ -277,7 +291,7 @@ export function adminApi(router: Router, deps: { db: Db; vault: Vault; auth: Aut
       retrying: db.all(`SELECT reason, count(*) AS devices, min(next_attempt_at) AS nextAt FROM deliveries WHERE notification_id = ? AND state = 'pending' AND reason IS NOT NULL GROUP BY reason`, row.id),
     };
   });
-  onApp('POST', '/notifications/:id/cancel', (req, app) => {
+  onApp('send', 'POST', '/notifications/:id/cancel', (req, app) => {
     sender.cancel(app.id, req.params.id);
     auth.log(req, 'Notification cancelled', app.name);
     return { ok: true };

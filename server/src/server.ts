@@ -16,6 +16,7 @@ import { Sender } from './sender.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -45,6 +46,9 @@ function loadAssets(): Map<string, Asset> {
   const require = createRequire(import.meta.url);
   add('/vendor/preact.js', join(dirname(require.resolve('htm/preact')), 'standalone.module.js'));
   add('/vendor/qrcode.js', join(dirname(require.resolve('qrcode-generator')), 'qrcode.mjs'));
+  for (const font of ['geist', 'geist-mono']) {
+    add(`/vendor/${font}.woff2`, join(dirname(require.resolve(`@fontsource-variable/${font}/package.json`)), 'files', `${font}-latin-wght-normal.woff2`));
+  }
   assets.set('/', assets.get('/index.html')!);
   return assets;
 }

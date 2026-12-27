@@ -128,6 +128,21 @@ const MIGRATIONS = [
   ALTER TABLE notifications ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX notifications_when ON notifications (app_id, scheduled_at);
   `,
+  // An empty password_hash means the person was invited but has not joined yet.
+  `
+  ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'member'));
+  ALTER TABLE admins ADD COLUMN invite_hash TEXT;
+  ALTER TABLE admins ADD COLUMN invite_expires_at INTEGER;
+  ALTER TABLE activity ADD COLUMN who TEXT NOT NULL DEFAULT '';
+  CREATE UNIQUE INDEX admins_invite ON admins (invite_hash);
+  CREATE TABLE member_apps (
+    admin_id TEXT NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    access TEXT NOT NULL CHECK (access IN ('view', 'send', 'manage')),
+    PRIMARY KEY (admin_id, app_id)
+  ) STRICT;
+  CREATE INDEX member_apps_app ON member_apps (app_id);
+  `,
 ];
 
 export class Db {
