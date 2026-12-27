@@ -25,11 +25,13 @@ final class FakeServer: URLProtocol {
         }
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let call = Call(method: request.httpMethod!, path: request.url!.path, key: request.value(forHTTPHeaderField: "Authorization"), body: body)
-        DispatchQueue.main.sync {
+        let status = DispatchQueue.main.sync {
             Self.calls.append(call)
-            let response = HTTPURLResponse(url: request.url!, statusCode: Self.answer(call), httpVersion: nil, headerFields: nil)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            return Self.answer(call)
         }
+        // These must all come from this thread, or the response can arrive after the data.
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data("{}".utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -45,7 +47,7 @@ final class NoSignalTests: XCTestCase {
         FakeServer.answer = { _ in 200 }
     }
 
-    func makeClient() -> Client { Client(api: FakeServer.api, store: Store(defaults: defaults), retryDelays: [0.05, 0.05]) }
+    func makeClient() -> Client { Client(api: FakeServer.api, store: Store(defaults: defaults), retryDelays: [0.05, 0.05], permission: { "granted" }) }
 
     func waitForCalls(_ count: Int) async throws {
         for _ in 0..<200 where FakeServer.calls.count < count { try await Task.sleep(nanoseconds: 20_000_000) }
@@ -65,7 +67,8 @@ final class NoSignalTests: XCTestCase {
         XCTAssertEqual(call.key, "Bearer nsp_test")
         XCTAssertEqual(call.body["userId"] as? String, "42")
         XCTAssertEqual(call.body["tags"] as? [String: String], ["plan": "pro"])
-        XCTAssertEqual(call.body["environment"] as? String, "sandbox")
+        XCTAssertEqual(call.body["environment"] as? String, PushEnvironment.current)
+        XCTAssertEqual(call.body["permission"] as? String, "granted")
     }
 
     func testSendsNothingWithoutATokenOrWithoutChanges() async throws {

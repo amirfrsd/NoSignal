@@ -139,13 +139,24 @@ public enum NoSignal {
     /// Only needed if your app has its own `UNUserNotificationCenterDelegate`: call it from `didReceive`.
     /// - Returns: `false` if the notification did not come from NoSignal.
     @discardableResult
-    public static func handleOpen(_ response: UNNotificationResponse) -> Bool {
+    public nonisolated static func handleOpen(_ response: UNNotificationResponse) -> Bool {
         let opened = OpenedNotification(response: response)
         guard let deliveryID = opened.deliveryID else { return false }
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return true }
-        client?.recordOpen(deliveryID)
-        deliver(opened)
+        onMain {
+            client?.recordOpen(deliveryID)
+            deliver(opened)
+        }
         return true
+    }
+
+    /// Apps can receive the system's callbacks on another thread, so this can't assume the main one.
+    private nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
     }
 
     static func deliver(_ opened: OpenedNotification) {
@@ -154,7 +165,8 @@ public enum NoSignal {
 }
 
 /// A notification the user tapped.
-public struct OpenedNotification {
+// Unchecked because of `data`: it holds only plain JSON values, which never change.
+public struct OpenedNotification: @unchecked Sendable {
     public let title: String
     public let body: String
     /// The custom data you sent with the notification.
@@ -187,6 +199,11 @@ public struct OpenedNotification {
 /// @UIApplicationDelegateAdaptor(NoSignalAppDelegate.self) var appDelegate
 /// ```
 open class NoSignalAppDelegate: UIResponder, UIApplicationDelegate {
+    /// Does nothing by itself. It is here so a subclass can override it.
+    open func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        true
+    }
+
     open func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         NoSignal.didRegister(deviceToken: deviceToken)
     }
@@ -205,7 +222,7 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        MainActor.assumeIsolated { _ = NoSignal.handleOpen(response) }
+        NoSignal.handleOpen(response)
         completionHandler()
     }
 }

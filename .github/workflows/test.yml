@@ -1,0 +1,55 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+        working-directory: server
+      - run: npm run check && npm test
+        working-directory: server
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # "localhost" makes Caddy use its own test certificate, so the full setup runs without a real domain.
+      - name: Full setup with HTTPS
+        run: |
+          echo DOMAIN=localhost > .env
+          docker compose up -d --build --wait
+          curl -fsSk --retry 10 --retry-all-errors --retry-delay 2 https://localhost/healthz
+          curl -fsSk https://localhost/api/status | tee /dev/stderr | grep -q '"needsSetup":true'
+          docker compose logs --no-log-prefix nosignal | grep -E '[A-Z2-9]{4}(-[A-Z2-9]{4}){2}'
+          code=$(docker compose logs --no-log-prefix nosignal | grep -oE '[A-Z2-9]{4}(-[A-Z2-9]{4}){2}' | tail -n 1)
+          curl -fsSk https://localhost/api/setup -H 'Content-Type: application/json' -d "{\"code\":\"$code\",\"email\":\"ci@example.com\",\"password\":\"only-for-this-test\"}"
+          docker compose exec -T nosignal node src/reset-password.ts
+          # Back up, wipe, restore: the reset account must still be there.
+          docker compose stop nosignal
+          docker compose run --rm -T nosignal tar cz -C /data . > "$RUNNER_TEMP/backup.tar.gz"
+          docker compose down --volumes
+          docker compose up -d --wait
+          docker compose stop nosignal
+          docker compose run --rm -T nosignal tar xz -C /data < "$RUNNER_TEMP/backup.tar.gz"
+          docker compose up -d --wait
+          curl -fsSk --retry 10 --retry-all-errors --retry-delay 2 https://localhost/api/status | tee /dev/stderr | grep -q '"needsSetup":false'
+          docker compose down
+      - name: Installer, on this computer only
+        run: |
+          NOSIGNAL_DIR=$RUNNER_TEMP/nosignal ./install.sh | tee out.txt
+          grep -q 'Setup code: ' out.txt
+          curl -fsS http://localhost:8080/healthz
+          # Running it again updates and keeps the settings.
+          NOSIGNAL_DIR=$RUNNER_TEMP/nosignal ./install.sh
+      - if: failure()
+        run: docker compose logs || true

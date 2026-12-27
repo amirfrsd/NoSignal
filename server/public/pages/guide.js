@@ -30,7 +30,7 @@ import NoSignal
 
 @main
 class AppDelegate: NoSignalAppDelegate {
-    func application(
+    override func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {

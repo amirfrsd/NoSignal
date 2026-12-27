@@ -67,6 +67,7 @@ final class Client {
     private let api: API
     private let store: Store
     private let retryDelays: [TimeInterval]
+    private let permission: () async -> String
     private var task: Task<Void, Never>?
     private var isDirty = false
     private var lastSent: (registration: Registration, at: Date)?
@@ -75,10 +76,11 @@ final class Client {
     // the phone is first unlocked, when saved settings can't be read yet.
     private(set) lazy var state = store.load(vendorID: UIDevice.current.identifierForVendor?.uuidString)
 
-    init(api: API, store: Store, retryDelays: [TimeInterval] = [2, 10, 60]) {
+    init(api: API, store: Store, retryDelays: [TimeInterval] = [2, 10, 60], permission: @escaping () async -> String = Client.systemPermission) {
         self.api = api
         self.store = store
         self.retryDelays = retryDelays
+        self.permission = permission
     }
 
     func update(_ change: (inout DeviceState) -> Void) {
@@ -137,13 +139,7 @@ final class Client {
     }
 
     private func registration(token: String) async -> Registration {
-        let permission: String
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-        case .authorized, .ephemeral: permission = "granted"
-        case .provisional: permission = "provisional"
-        case .denied: permission = "denied"
-        default: permission = "undecided"
-        }
+        let permission = await permission()
         return Registration(
             token: token,
             environment: PushEnvironment.current,
@@ -160,6 +156,15 @@ final class Client {
             locale: Locale.preferredLanguages.first ?? Locale.current.identifier,
             timezone: TimeZone.current.identifier
         )
+    }
+
+    static func systemPermission() async -> String {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .ephemeral: return "granted"
+        case .provisional: return "provisional"
+        case .denied: return "denied"
+        default: return "undecided"
+        }
     }
 
     /// For example "iPhone17,1".

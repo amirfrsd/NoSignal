@@ -58,14 +58,14 @@ Because the public key can be extracted, someone could also register a device un
 - History with sent, failed and opened counts. Failures are explained in plain language.
 - Automatic retry for temporary errors. Dead device tokens are switched off automatically.
 
-"Sent" means Apple accepted the notification. Apple does not report back whether a phone displayed it.
+"Sent" means Apple accepted the notification. Apple does not report back whether a phone received it, so the SDK's notification extension does. The Stats page charts sent, delivered and opened per day, new devices, and app and iOS versions.
 
 ### iOS SDK
 
 - Setup in a few lines; also works with SwiftUI apps.
 - Ask permission, identify and log out a user, set tags, opt out, react to an opened notification.
 - Detects Sandbox or Production by itself. Retries when offline.
-- A second small module for showing images, used in a notification service extension.
+- A second small module for showing images and reporting deliveries, used in a notification service extension.
 - Swift Package Manager: add the GitHub URL in Xcode.
 - CocoaPods: installed from the GitHub URL. The public CocoaPods registry became read-only in December 2026, so it cannot be listed there.
 
@@ -99,4 +99,4 @@ A real notification needs an Apple Developer account and a `.p8` or `.p12`. You 
 - Android sending (Firebase). The database, API and panel are laid out so it can be added without redoing them.
 - Live Activities, VoIP and widget notifications.
 - Several admin accounts with roles.
-- Confirmed-delivery tracking and charts.
+- Live charts of a notification while it is being sent.
