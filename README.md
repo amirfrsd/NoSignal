@@ -1,5 +1,7 @@
 # NoSignal
 
+![NoSignal](docs/social-preview.png)
+
 Push notifications for your iOS apps, sent from your own server. You get a web panel, an HTTP API and a Swift SDK. Devices, users and history stay in one SQLite file on your machine, and the only outside service involved is Apple's.
 
 ![Overview of an app](docs/screenshots/overview.png)
